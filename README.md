@@ -91,6 +91,7 @@ ChaosFS provides context managers that handle all the FUSE mounting boilerplate:
 ```python
 from chaosfs import mount, dual_mount
 
+
 def test_single_client(tmp_path):
     backing = tmp_path / "backing"
     mnt = tmp_path / "mnt"
@@ -100,6 +101,7 @@ def test_single_client(tmp_path):
     with mount(backing, mnt, client_id="c1", meta_ttl=0.5) as mp:
         (mp / "hello.txt").write_text("world")
     # automatically unmounted on exit
+
 
 def test_writer_reader(tmp_path):
     with dual_mount(tmp_path) as (writer, reader):
