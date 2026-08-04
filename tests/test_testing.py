@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
+import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -83,6 +86,64 @@ class TestMount(unittest.TestCase):
 
         # Mount should be cleaned up despite exception
         self.assertFalse(mount_point.is_mount())
+
+    def test_subprocesses_can_use_the_mount_concurrently(self) -> None:
+        """Threads that spawn subprocesses touching the mount must all finish.
+
+        Smoke coverage for the spawned-server design: nothing else here
+        exercises the mount from another process. It is deliberately not
+        billed as a deadlock regression test -- it still passes against the
+        old thread-based server, because reproducing that deadlock needs a
+        child whose interpreter itself lives on the mount, generating enough
+        uncached FUSE reads to keep the server busy across a fork.
+        """
+        from chaosfs import mount
+
+        backing_dir = self.root / "backing"
+        backing_dir.mkdir()
+        mount_point = self.root / "mount"
+        mount_point.mkdir()
+
+        errors: list[str] = []
+
+        def touch_mount_via_subprocess(label: str) -> None:
+            target = mount_point / f"{label}.txt"
+            script = (
+                f"import pathlib;p=pathlib.Path({str(target)!r});"
+                f"p.write_text({label!r});p.read_text()"
+            )
+            try:
+                for _ in range(3):
+                    done = subprocess.run(
+                        [sys.executable, "-c", script],
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                    )
+                    if done.returncode != 0:
+                        errors.append(f"{label}: {done.stderr.strip()}")
+                        return
+            except subprocess.TimeoutExpired:
+                errors.append(f"{label}: subprocess timed out")
+
+        with mount(
+            backing_dir=str(backing_dir),
+            mount_point=str(mount_point),
+            client_id="test-client",
+            meta_ttl=0.5,
+            write_delay=0.1,
+        ):
+            workers = [
+                threading.Thread(target=touch_mount_via_subprocess, args=(f"w{i}",), name=f"w{i}")
+                for i in range(4)
+            ]
+            for worker in workers:
+                worker.start()
+            for worker in workers:
+                worker.join(timeout=120)
+                self.assertFalse(worker.is_alive(), f"thread {worker.name} hung")
+
+        self.assertEqual(errors, [])
 
     def test_mount_write_through(self) -> None:
         """Mount, write a file through mount point, verify it appears in backing dir."""

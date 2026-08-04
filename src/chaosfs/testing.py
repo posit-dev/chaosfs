@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import threading
+import multiprocessing
 import time
 from pathlib import Path
 from typing import Iterator
@@ -32,33 +32,39 @@ def mount(
     backing_path = Path(backing_dir).resolve()
     mount_path = Path(mount_point).resolve()
 
-    chaos = ChaosFS(
-        root=str(backing_path),
-        meta_ttl=meta_ttl,
-        write_delay=write_delay,
-        rename_delay=rename_delay,
-        drop_prob=drop_prob,
-        seed=seed,
-        client_id=client_id,
-    )
-
-    # direct_io=True disables the kernel page cache for this mount so every read
-    # syscall reaches ChaosFS. Without it, the kernel caches stale snapshots
-    # served during write_delay (e.g. the empty pre-write snapshot of a freshly
-    # created file) and keeps returning them forever, defeating the staleness
-    # model.
-    fuse_thread = threading.Thread(
-        target=FUSE,
-        args=(chaos, str(mount_path)),
-        kwargs=dict(foreground=True, nothreads=True, allow_other=False, direct_io=True),
+    # Serve from a separate interpreter rather than a thread. fusepy's serve
+    # loop is Python, so a server thread needs the caller's GIL to answer every
+    # request. Any caller that forks a subprocess touching the mount then
+    # deadlocks: the forking thread holds the GIL the server needs to answer
+    # that subprocess, and both sides end up in uninterruptible sleep. "spawn"
+    # keeps the server off the caller's GIL and, unlike "fork", never inherits
+    # the caller's threads or file descriptors. The context is pinned because
+    # the Linux default changed to "forkserver" in Python 3.14.
+    server = multiprocessing.get_context("spawn").Process(
+        target=_serve,
+        args=(
+            str(backing_path),
+            str(mount_path),
+            client_id,
+            meta_ttl,
+            write_delay,
+            rename_delay,
+            drop_prob,
+            seed,
+        ),
         daemon=True,
     )
-    fuse_thread.start()
+    server.start()
 
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline:
         if mount_path.is_mount():
             break
+        if not server.is_alive():
+            raise RuntimeError(
+                f"ChaosFS server for {mount_path} exited with code "
+                f"{server.exitcode} before the mount became ready"
+            )
         time.sleep(0.05)
     else:
         raise RuntimeError(f"Mount point {mount_path} did not become ready within 5 seconds")
@@ -72,7 +78,12 @@ def mount(
         except UnmountError:
             logger.warning("No unmount utility found; mount %s may be left behind", mount_path)
 
-        fuse_thread.join(timeout=1.0)
+        # Unmounting ends the serve loop; terminate if it somehow outlives it so
+        # the caller is never left with a stray server process.
+        server.join(timeout=5.0)
+        if server.is_alive():
+            server.terminate()
+            server.join(timeout=5.0)
 
 
 @contextlib.contextmanager
@@ -108,3 +119,42 @@ def dual_mount(
             rename_delay=reader_rename_delay,
         ) as reader_mount:
             yield (writer_mount, reader_mount)
+
+
+def _serve(
+    root: str,
+    mount_point: str,
+    client_id: str,
+    meta_ttl: float,
+    write_delay: float,
+    rename_delay: float,
+    drop_prob: float,
+    seed: int | None,
+) -> None:
+    """Serve one ChaosFS mount until it is unmounted.
+
+    Entry point of the server process started by :func:`mount`. Takes the
+    chaos knobs rather than a :class:`ChaosFS` instance so the arguments
+    stay picklable for the "spawn" start method.
+    """
+    # direct_io=True disables the kernel page cache for this mount so every read
+    # syscall reaches ChaosFS. Without it, the kernel caches stale snapshots
+    # served during write_delay (e.g. the empty pre-write snapshot of a freshly
+    # created file) and keeps returning them forever, defeating the staleness
+    # model.
+    FUSE(
+        ChaosFS(
+            root=root,
+            meta_ttl=meta_ttl,
+            write_delay=write_delay,
+            rename_delay=rename_delay,
+            drop_prob=drop_prob,
+            seed=seed,
+            client_id=client_id,
+        ),
+        mount_point,
+        foreground=True,
+        nothreads=True,
+        allow_other=False,
+        direct_io=True,
+    )
