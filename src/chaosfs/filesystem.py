@@ -240,6 +240,16 @@ class ChaosFS(LoggingMixIn, Operations):
         except OSError as exc:
             raise FuseOSError(exc.errno)
 
+    def link(self, target: str, source: str) -> None:
+        # FUSE: target is the new name, source the existing file (os.link takes them reversed).
+        self._maybe_drop()
+        self._record_meta_staleness(target, self.rename_delay)
+        self._record_dir_staleness(os.path.dirname(target) or "/", self.rename_delay)
+        try:
+            os.link(self._full_path(source), self._full_path(target))
+        except OSError as exc:
+            raise FuseOSError(exc.errno)
+
     def readlink(self, path: str) -> str:
         self._maybe_drop()
         try:
