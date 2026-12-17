@@ -66,6 +66,26 @@ class ChaosFSTest(unittest.TestCase):
             fs.getattr("/demo/old.txt")
         self.assertEqual(context.exception.errno, errno.ENOENT)
 
+    def test_link_hides_new_name_until_rename_delay_and_fails_like_a_real_fs(self) -> None:
+        (self.root / "src.txt").write_text("payload", encoding="utf-8")
+        (self.root / "taken.txt").write_text("other", encoding="utf-8")
+        fs = self._new_fs(rename_delay=0.2)
+
+        self.assertNotIn("linked.txt", fs.readdir("/", None))
+        fs.link("/linked.txt", "/src.txt")
+
+        self.assertEqual((self.root / "linked.txt").stat().st_nlink, 2)
+        self.assertNotIn("linked.txt", fs.readdir("/", None))
+        time.sleep(0.25)
+        self.assertIn("linked.txt", fs.readdir("/", None))
+
+        with self.assertRaises(FuseOSError) as missing:
+            fs.link("/new.txt", "/missing.txt")
+        self.assertEqual(missing.exception.errno, errno.ENOENT)
+        with self.assertRaises(FuseOSError) as exists:
+            fs.link("/taken.txt", "/src.txt")
+        self.assertEqual(exists.exception.errno, errno.EEXIST)
+
     def test_write_delay_returns_stale_read_until_release(self) -> None:
         target = self.root / "demo.txt"
         target.write_text("old", encoding="utf-8")

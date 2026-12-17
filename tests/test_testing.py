@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -245,6 +246,38 @@ class TestDualMount(unittest.TestCase):
             self.assertTrue(reader_file.exists())
             content = reader_file.read_text(encoding="utf-8")
             self.assertEqual(content, "shared data")
+
+    def test_dual_mount_hard_link_visible_and_name_collision_fails(self) -> None:
+        """A hard link made through the writer shares the inode and shows up in the reader; a taken name fails on both."""
+        from chaosfs import dual_mount
+
+        base_path = self.root / "test_base"
+        base_path.mkdir()
+
+        with dual_mount(
+            base_path=str(base_path),
+            writer_meta_ttl=0.5,
+            writer_rename_delay=0.1,
+            reader_meta_ttl=0.5,
+            reader_rename_delay=0.1,
+        ) as (writer_path, reader_path):
+            (writer_path / "original.txt").write_text("shared data", encoding="utf-8")
+            os.link(writer_path / "original.txt", writer_path / "linked.txt")
+
+            time.sleep(0.6)
+
+            self.assertEqual(
+                (reader_path / "linked.txt").read_text(encoding="utf-8"), "shared data"
+            )
+            original = (base_path / "backing" / "original.txt").stat()
+            linked = (base_path / "backing" / "linked.txt").stat()
+            self.assertEqual(original.st_ino, linked.st_ino)
+            self.assertEqual(original.st_nlink, 2)
+
+            with self.assertRaises(FileExistsError):
+                os.link(writer_path / "original.txt", writer_path / "linked.txt")
+            with self.assertRaises(FileExistsError):
+                os.link(reader_path / "original.txt", reader_path / "linked.txt")
 
     def test_writer_reads_own_write_after_write_delay(self) -> None:
         """Writer must observe its own freshly-created file once write_delay elapses.
