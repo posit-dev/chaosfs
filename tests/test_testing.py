@@ -64,6 +64,18 @@ class TestMount(unittest.TestCase):
         # After context exit, mount should be cleaned up
         self.assertFalse(mount_point.is_mount())
 
+    def test_mount_reports_the_space_of_the_backing_filesystem(self) -> None:
+        """Programs that check for free space before they write see what the backing directory has."""
+        from chaosfs import mount
+
+        (self.root / "backing").mkdir()
+        (self.root / "mount").mkdir()
+        with mount(self.root / "backing", self.root / "mount") as mp:
+            seen, real = os.statvfs(mp), os.statvfs(self.root / "backing")
+
+        self.assertGreater(seen.f_bavail, 0)
+        self.assertEqual((seen.f_frsize, seen.f_blocks), (real.f_frsize, real.f_blocks))
+
     def test_mount_cleanup_on_exception(self) -> None:
         """Mount, raise exception inside context, verify mount is cleaned up."""
         from chaosfs import mount

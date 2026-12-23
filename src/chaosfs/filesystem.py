@@ -24,6 +24,17 @@ CACHE_FIELDS = (
     "st_uid",
 )
 
+SPACE_FIELDS = (
+    "f_bavail",
+    "f_bfree",
+    "f_blocks",
+    "f_bsize",
+    "f_favail",
+    "f_ffree",
+    "f_files",
+    "f_frsize",
+)
+
 
 class ChaosFS(LoggingMixIn, Operations):
     def __init__(
@@ -280,6 +291,14 @@ class ChaosFS(LoggingMixIn, Operations):
                 os.fsync(fh)
         except OSError as exc:
             raise FuseOSError(exc.errno)
+
+    def statfs(self, path: str) -> dict:
+        self._maybe_drop()
+        try:
+            stats = os.statvfs(self._full_path(path))
+        except OSError as exc:
+            raise FuseOSError(exc.errno)
+        return {field: getattr(stats, field) for field in SPACE_FIELDS}
 
     # Internal helpers --------------------------------------------------
     def _full_path(self, path: str) -> str:
