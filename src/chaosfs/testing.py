@@ -9,10 +9,8 @@ import time
 from pathlib import Path
 from typing import Iterator
 
-from fuse import FUSE
-
 from .cli import UnmountError, _pick_unmount_command, _run_unmount
-from .filesystem import ChaosFS
+from .filesystem import ChaosFS, ChaosFUSE
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +140,7 @@ def _serve(
     # served during write_delay (e.g. the empty pre-write snapshot of a freshly
     # created file) and keeps returning them forever, defeating the staleness
     # model.
-    FUSE(
+    ChaosFUSE(
         ChaosFS(
             root=root,
             meta_ttl=meta_ttl,

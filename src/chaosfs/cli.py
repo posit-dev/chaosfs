@@ -11,9 +11,7 @@ import sys
 from pathlib import Path
 from typing import Iterable
 
-from fuse import FUSE
-
-from .filesystem import ChaosFS
+from .filesystem import ChaosFS, ChaosFUSE
 
 DEFAULT_META_TTL_MS = 1500
 DEFAULT_WRITE_DELAY_MS = 800
@@ -199,7 +197,7 @@ def mount_command(args: argparse.Namespace) -> None:
         # snapshots served during write_delay (e.g. the empty pre-write snapshot
         # of a freshly created file) and keeps returning them forever,
         # defeating the staleness model.
-        FUSE(
+        ChaosFUSE(
             chaos,
             str(mountpoint),
             foreground=not args.background,

@@ -9,7 +9,7 @@ import time
 from collections import defaultdict
 from typing import Dict, List, Tuple
 
-from fuse import FuseOSError, LoggingMixIn, Operations
+from fuse import FUSE, FuseOSError, LoggingMixIn, Operations
 
 CACHE_FIELDS = (
     "st_atime",
@@ -23,6 +23,15 @@ CACHE_FIELDS = (
     "st_size",
     "st_uid",
 )
+
+
+class ChaosFUSE(FUSE):
+    """FUSE that also tells ``create`` the open flags, which fusepy leaves out."""
+
+    def create(self, path, mode, fip):
+        fi = fip.contents
+        fi.fh = self.operations("create", path.decode(self.encoding), mode, fi.flags)
+        return 0
 
 
 class ChaosFS(LoggingMixIn, Operations):
@@ -110,14 +119,14 @@ class ChaosFS(LoggingMixIn, Operations):
         except OSError as exc:
             raise FuseOSError(exc.errno)
 
-    def create(self, path: str, mode: int, fi=None) -> int:
+    def create(self, path: str, mode: int, flags: int) -> int:
         self._maybe_drop()
         self._record_meta_staleness(path, self.rename_delay)
         self._record_dir_staleness(os.path.dirname(path) or "/", self.rename_delay)
         full = self._full_path(path)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
         try:
-            fd = os.open(full, flags, mode)
+            # The caller's flags: with O_EXCL, only one client can create a file.
+            fd = os.open(full, flags | os.O_CREAT, mode)
         except OSError as exc:
             raise FuseOSError(exc.errno)
         self._record_content_staleness(path)
