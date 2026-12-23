@@ -279,6 +279,32 @@ class TestDualMount(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 os.link(reader_path / "original.txt", reader_path / "linked.txt")
 
+    def test_dual_mount_exclusive_create_has_one_winner(self) -> None:
+        """When both clients create the same name with O_EXCL at the same time, exactly one succeeds."""
+        from chaosfs import dual_mount
+
+        names = [f"{i}.lock" for i in range(300)]
+        with dual_mount(self.root) as views:
+            barrier = threading.Barrier(2)
+            wins: list[str] = []
+
+            def create_all(view: Path) -> None:
+                for name in names:
+                    barrier.wait()
+                    try:
+                        os.close(os.open(view / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                    except FileExistsError:
+                        continue
+                    wins.append(name)
+
+            clients = [threading.Thread(target=create_all, args=(view,)) for view in views]
+            for client in clients:
+                client.start()
+            for client in clients:
+                client.join()
+
+        self.assertEqual(sorted(wins), sorted(names))
+
     def test_writer_reads_own_write_after_write_delay(self) -> None:
         """Writer must observe its own freshly-created file once write_delay elapses.
 

@@ -86,6 +86,18 @@ class ChaosFSTest(unittest.TestCase):
             fs.link("/taken.txt", "/src.txt")
         self.assertEqual(exists.exception.errno, errno.EEXIST)
 
+    def test_create_with_o_excl_fails_if_another_client_made_the_file_first(self) -> None:
+        (self.root / "taken.txt").write_text("theirs", encoding="utf-8")
+        fs = self._new_fs()
+
+        with self.assertRaises(FuseOSError) as exists:
+            fs.create("/taken.txt", 0o644, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+        self.assertEqual(exists.exception.errno, errno.EEXIST)
+        self.assertEqual((self.root / "taken.txt").read_text(encoding="utf-8"), "theirs")
+
+        os.close(fs.create("/taken.txt", 0o644, os.O_WRONLY | os.O_CREAT))
+        self.assertEqual((self.root / "taken.txt").read_text(encoding="utf-8"), "theirs")
+
     def test_write_delay_returns_stale_read_until_release(self) -> None:
         target = self.root / "demo.txt"
         target.write_text("old", encoding="utf-8")
